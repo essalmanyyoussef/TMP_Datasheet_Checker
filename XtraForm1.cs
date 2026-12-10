@@ -1,7 +1,7 @@
 ﻿
 using System;
 using System.Data;
-using System.Data.OleDb;
+using JetDatabaseReader;
 using System.Data.SqlClient;
 using System.Diagnostics;
 using System.IO;
@@ -30,29 +30,6 @@ namespace PCs_Connectivity_Monitor
         {
             InitializeComponent();
 
-        }
-        private bool IsAceOleDbInstalled()
-        {
-            string[] possibleKeys =
-            {
-        @"SOFTWARE\Microsoft\Office\12.0\Access Connectivity Engine\Engines\ACE",
-        @"SOFTWARE\Microsoft\Office\14.0\Access Connectivity Engine\Engines\ACE",
-        @"SOFTWARE\Microsoft\Office\15.0\Access Connectivity Engine\Engines\ACE",
-        @"SOFTWARE\Microsoft\Office\16.0\Access Connectivity Engine\Engines\ACE",
-
-        @"SOFTWARE\WOW6432Node\Microsoft\Office\12.0\Access Connectivity Engine\Engines\ACE",
-        @"SOFTWARE\WOW6432Node\Microsoft\Office\14.0\Access Connectivity Engine\Engines\ACE",
-        @"SOFTWARE\WOW6432Node\Microsoft\Office\15.0\Access Connectivity Engine\Engines\ACE",
-        @"SOFTWARE\WOW6432Node\Microsoft\Office\16.0\Access Connectivity Engine\Engines\ACE"
-    };
-
-            foreach (string key in possibleKeys)
-            {
-                if (Registry.LocalMachine.OpenSubKey(key) != null)
-                    return true;
-            }
-
-            return false;
         }
 
 
@@ -172,8 +149,6 @@ namespace PCs_Connectivity_Monitor
                     return;
                 }
 
-                string connectionString =
-                    $@"Provider=Microsoft.Jet.OLEDB.4.0;Data Source={mdbFilePath};Persist Security Info=False;";
 
                 // DFS path (unchanged)
                 string rootFolder = @"\\SEWS-E.com\TMPSupplierDataSheets";
@@ -196,33 +171,63 @@ namespace PCs_Connectivity_Monitor
 
                 rowColors.Clear();
 
+                string? rowCountNote = null;
+
                 await Task.Run(() =>
                 {
                     HashSet<string> serialSet =
                         new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                    using (OleDbConnection connection =
-                           new OleDbConnection(connectionString))
+                    string snapshotPath = Path.Combine(Path.GetTempPath(),
+                     "harness_" + Guid.NewGuid().ToString("N") + ".mdb");
+
+                    int rowsRead = 0;
+
+                    try
                     {
-                        connection.Open();
+                     // Read a snapshot, not the live file: the test software writes harness.mdb
+                     // while we read it, and a half-written file is not safe to read.
+                     File.Copy(mdbFilePath, snapshotPath, true);
+                    }
+                    catch (Exception copyError)
+                    {
+                     throw new IOException(
+                     "Could not copy harness.mdb to a local snapshot.\r\n" +
+                     mdbFilePath + "\r\n" + copyError.Message, copyError);
+                    }
 
-                        OleDbCommand command =
-                            new OleDbCommand(
-                                "SELECT serialID FROM tblConector",
-                                connection);
+                    try
+                    {
+                     using (AccessReader jetReader = AccessReader.Open(snapshotPath))
+                     {
+                     DataTable serialRows = jetReader.ReadTableAsStringDataTable("tblConector");
 
-                        using (OleDbDataReader reader = command.ExecuteReader())
-                        {
-                            while (reader.Read())
-                            {
-                                string serial = reader["serialID"]?.ToString()?.Trim();
+                     foreach (DataRow serialRow in serialRows.Rows)
+                     {
+                     rowsRead++;
+                     string serial = serialRow["serialID"]?.ToString()?.Trim();
 
-                                if (!string.IsNullOrWhiteSpace(serial))
-                                {
-                                    serialSet.Add(serial);
-                                }
-                            }
-                        }
+                     if (!string.IsNullOrWhiteSpace(serial))
+                     {
+                     serialSet.Add(serial);
+                     }
+                     }
+                     }
+                    }
+                    catch (InvalidDataException readError)
+                    {
+                     // Keep the serials that were read and say so instead of losing the whole run.
+                     rowCountNote =
+                     "harness.mdb was read, but something in the file did not add up." +
+                     "\r\n\r\nRows read: " + rowsRead +
+                     "\r\nSerials used: " + serialSet.Count +
+                     "\r\n\r\nThe serials above were used anyway. If these numbers look far apart, or if " +
+                     "this happens while the test software is not running, note them down and report it." +
+                     "\r\n\r\nDetails: " + readError.Message;
+                    }
+                    finally
+                    {
+                     try { File.Delete(snapshotPath); } catch { }
                     }
 
                     foreach (string serial in serialSet)
@@ -280,6 +285,12 @@ namespace PCs_Connectivity_Monitor
                         }));
                     }
                 });
+
+                if (rowCountNote != null)
+                {
+                 MessageBox.Show(rowCountNote, "harness.mdb check",
+                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
 
                 gridView1.RowCellStyle += (s, ev) =>
                 {
