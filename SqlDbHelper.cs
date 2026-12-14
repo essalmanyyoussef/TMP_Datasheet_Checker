@@ -114,6 +114,104 @@ namespace PCs_Connectivity_Monitor
             }
         }
 
+        /// <summary>
+        /// One row per station and Windows user in ToolUsageLog, the table Harness Traceability,
+        /// Clip Generator and WTR Reader write, plus one row in ToolVersionHistory when the version
+        /// on that row is not the version running now.
+        /// </summary>
+        public void WriteUsageLog(string toolName, string toolVersion)
+        {
+         string host = Environment.MachineName;
+         string user = Environment.UserName;
+         DateTime now = DateTime.Now;
+
+         using (SqlConnection conn = new SqlConnection(_connectionString))
+         {
+         conn.Open();
+
+         string checkSql = @"SELECT LogID, ToolVersion
+         FROM ToolUsageLog
+         WHERE HostName = @host
+         AND UserName = @user
+         AND ToolName = @tool";
+
+         using (SqlCommand checkCmd = new SqlCommand(checkSql, conn))
+         {
+         checkCmd.Parameters.AddWithValue("@host", host);
+         checkCmd.Parameters.AddWithValue("@user", user);
+         checkCmd.Parameters.AddWithValue("@tool", toolName);
+
+         using (SqlDataReader reader = checkCmd.ExecuteReader())
+         {
+         if (reader.Read())
+         {
+         int logId = Convert.ToInt32(reader["LogID"]);
+         string oldVersion = Convert.ToString(reader["ToolVersion"]) ?? "";
+
+         reader.Close();
+
+         // The row was written by an older build: keep the change.
+         if (!string.Equals(oldVersion, toolVersion, StringComparison.OrdinalIgnoreCase))
+         {
+         string historySql = @"INSERT INTO ToolVersionHistory
+         (HostName, UserName, ToolName, OldVersion, NewVersion, ChangeDate)
+         VALUES (@host, @user, @tool, @oldVersion, @newVersion, @date)";
+
+         using (SqlCommand historyCmd = new SqlCommand(historySql, conn))
+         {
+         historyCmd.Parameters.AddWithValue("@host", host);
+         historyCmd.Parameters.AddWithValue("@user", user);
+         historyCmd.Parameters.AddWithValue("@tool", toolName);
+         historyCmd.Parameters.AddWithValue("@oldVersion", oldVersion);
+         historyCmd.Parameters.AddWithValue("@newVersion", toolVersion);
+         historyCmd.Parameters.AddWithValue("@date", now);
+
+         historyCmd.ExecuteNonQuery();
+         }
+         }
+
+         // Counted in the database itself, so two launches at the same moment
+         // cannot lose a count.
+         string updateSql = @"UPDATE ToolUsageLog
+         SET LastAccessDate = @date,
+         ToolVersion = @version,
+         TotalLaunches = TotalLaunches + 1
+         WHERE LogID = @id";
+
+         using (SqlCommand updateCmd = new SqlCommand(updateSql, conn))
+         {
+         updateCmd.Parameters.AddWithValue("@date", now);
+         updateCmd.Parameters.AddWithValue("@version", toolVersion);
+         updateCmd.Parameters.AddWithValue("@id", logId);
+
+         updateCmd.ExecuteNonQuery();
+         }
+         }
+         else
+         {
+         reader.Close();
+
+         string insertSql = @"INSERT INTO ToolUsageLog
+         (HostName, UserName, ToolName, ToolVersion,
+         FirstAccessDate, LastAccessDate, TotalLaunches)
+         VALUES (@host, @user, @tool, @version, @date, @date, 1)";
+
+         using (SqlCommand insertCmd = new SqlCommand(insertSql, conn))
+         {
+         insertCmd.Parameters.AddWithValue("@host", host);
+         insertCmd.Parameters.AddWithValue("@user", user);
+         insertCmd.Parameters.AddWithValue("@tool", toolName);
+         insertCmd.Parameters.AddWithValue("@version", toolVersion);
+         insertCmd.Parameters.AddWithValue("@date", now);
+
+         insertCmd.ExecuteNonQuery();
+         }
+         }
+         }
+         }
+         }
+        }
+
         public DataTable GetDataTable(string sql, params SqlParameter[] parameters)
         {
             DataTable dt = new DataTable();

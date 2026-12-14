@@ -20,6 +20,10 @@ namespace PCs_Connectivity_Monitor
     public partial class XtraForm1 : DevExpress.XtraWaitForm.WaitForm
     {
         private Dictionary<int, Color> rowColors = new Dictionary<int, Color>();
+        // The tool name and the version the log database records, and the version the window
+        // title shows. One place to change them, so the three always agree.
+        private const string ToolName = "TMP Datasheet Checker";
+        private const string ToolVersion = "2.3.0";
 
         public class SerialStatus
         {
@@ -33,14 +37,54 @@ namespace PCs_Connectivity_Monitor
         }
 
 
+        /// <summary>
+        /// One entry per real failure, in a file under AppData, so a log problem can be read later
+        /// without putting table or column names on the screen.
+        /// </summary>
+        internal static void LogProblem(string where, Exception problem)
+        {
+         try
+         {
+         string folder = Path.Combine(
+         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+         "TMP Datasheet Checker");
+
+         Directory.CreateDirectory(folder);
+
+         File.AppendAllText(
+         Path.Combine(folder, "errors.log"),
+         string.Format("{0:yyyy-MM-dd HH:mm:ss} {1} {2}{3}{4}",
+         DateTime.Now,
+         where,
+         problem == null ? "(no exception)" : problem.GetType().Name + ": " + problem.Message,
+         Environment.NewLine,
+         Environment.NewLine));
+         }
+         catch
+         {
+         // a log that fails must never be the reason the app fails
+         }
+        }
+
         private void XtraForm1_Load(object sender, EventArgs e)
         {
             textBox1.Visible = false;
             this.gridView1.RowStyle += gridView1_RowStyle;
             lblHardlock.Text = "";
             SqlDbHelper db = new SqlDbHelper();
-            this.Text = "SEWS-E // CET // TMP Datasheet Checker V2.2.0";
-            db.WriteAccessLog("TMP Datasheet Checker V2.2.0");
+            this.Text = "SEWS-E // CET // TMP Datasheet Checker V" + ToolVersion;
+            db.WriteAccessLog("TMP Datasheet Checker V" + ToolVersion);
+
+            // The usage row and the version history are records of their own: a failure there must
+            // never stop the access log, the window, or the run.
+            try
+            {
+             db.WriteUsageLog(ToolName, ToolVersion);
+            }
+            catch (Exception usageError)
+            {
+             LogProblem("Usage log at startup", usageError);
+            }
 
             string currentUser = Environment.UserName;
 
