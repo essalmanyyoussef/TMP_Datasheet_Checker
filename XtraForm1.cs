@@ -37,35 +37,6 @@ namespace PCs_Connectivity_Monitor
         }
 
 
-        /// <summary>
-        /// One entry per real failure, in a file under AppData, so a log problem can be read later
-        /// without putting table or column names on the screen.
-        /// </summary>
-        internal static void LogProblem(string where, Exception problem)
-        {
-         try
-         {
-         string folder = Path.Combine(
-         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-         "TMP Datasheet Checker");
-
-         Directory.CreateDirectory(folder);
-
-         File.AppendAllText(
-         Path.Combine(folder, "errors.log"),
-         string.Format("{0:yyyy-MM-dd HH:mm:ss} {1} {2}{3}{4}",
-         DateTime.Now,
-         where,
-         problem == null ? "(no exception)" : problem.GetType().Name + ": " + problem.Message,
-         Environment.NewLine,
-         Environment.NewLine));
-         }
-         catch
-         {
-         // a log that fails must never be the reason the app fails
-         }
-        }
-
         private void XtraForm1_Load(object sender, EventArgs e)
         {
             textBox1.Visible = false;
@@ -73,18 +44,7 @@ namespace PCs_Connectivity_Monitor
             lblHardlock.Text = "";
             SqlDbHelper db = new SqlDbHelper();
             this.Text = "SEWS-E // CET // TMP Datasheet Checker V" + ToolVersion;
-            db.WriteAccessLog("TMP Datasheet Checker V" + ToolVersion);
-
-            // The usage row and the version history are records of their own: a failure there must
-            // never stop the access log, the window, or the run.
-            try
-            {
-             db.WriteUsageLog(ToolName, ToolVersion);
-            }
-            catch (Exception usageError)
-            {
-             LogProblem("Usage log at startup", usageError);
-            }
+            db.WriteAccessLog(ToolName + " V" + ToolVersion);
 
             string currentUser = Environment.UserName;
 
